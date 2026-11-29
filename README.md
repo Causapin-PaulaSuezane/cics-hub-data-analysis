@@ -172,12 +172,7 @@ flutter run
 | `flutter test` | Execute project tests |
 | `dart format lib` | Format Dart source files |
 
-## 🔐 Security Considerations
 
-- Use Supabase Row Level Security to protect user and organization data.
-- Restrict officer-specific operations to authorized accounts.
-- Never expose Supabase service-role keys in the client application.
-- Use secure authentication and database access policies.
 
 
 ---
