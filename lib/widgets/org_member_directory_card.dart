@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../services/portal_repository.dart';
 
 class OrgMemberDirectoryCard extends StatefulWidget {
@@ -10,14 +13,58 @@ class OrgMemberDirectoryCard extends StatefulWidget {
 }
 
 class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
-  late Future<List<UserProfile>> _membersFuture;
+  static const int _pageSize = 20;
+
+  late Future<OrgStudentMemberPage> _membersFuture;
   String _search = '';
   String _yearFilter = 'All';
+  int _pageIndex = 0;
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
-    _membersFuture = PortalRepository.instance.fetchOrgStudentMembers(widget.orgCode);
+    _membersFuture = _fetchMembers();
+  }
+
+  @override
+  void didUpdateWidget(covariant OrgMemberDirectoryCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.orgCode != widget.orgCode) {
+      _pageIndex = 0;
+      _membersFuture = _fetchMembers();
+    }
+  }
+
+  Future<OrgStudentMemberPage> _fetchMembers() {
+    return PortalRepository.instance.fetchOrgStudentMembersPage(
+      orgCode: widget.orgCode,
+      page: _pageIndex,
+      pageSize: _pageSize,
+      search: _search,
+      yearLevel: _yearFilter,
+    );
+  }
+
+  void _reload({bool resetPage = false}) {
+    _searchDebounce?.cancel();
+    setState(() {
+      if (resetPage) _pageIndex = 0;
+      _membersFuture = _fetchMembers();
+    });
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+
+  void _goToPage(int page) {
+    setState(() {
+      _pageIndex = page;
+      _membersFuture = _fetchMembers();
+    });
   }
 
   @override
@@ -34,19 +81,15 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: cardBorder),
       ),
-      child: FutureBuilder<List<UserProfile>>(
+      child: FutureBuilder<OrgStudentMemberPage>(
         future: _membersFuture,
         builder: (context, snapshot) {
-          final allMembers = snapshot.data ?? const <UserProfile>[];
-          final filtered = allMembers.where((m) {
-            final matchesYear = _yearFilter == 'All' || m.yearLevel == _yearFilter;
-            final q = _search.trim().toLowerCase();
-            final matchesSearch = q.isEmpty ||
-                m.fullName.toLowerCase().contains(q) ||
-                m.studentNumber.toLowerCase().contains(q) ||
-                m.email.toLowerCase().contains(q);
-            return matchesYear && matchesSearch;
-          }).toList();
+          final result = snapshot.data;
+          final members = result?.members ?? const <UserProfile>[];
+          final totalCount = result?.totalCount ?? 0;
+          final pageCount = totalCount == 0 ? 1 : (totalCount / _pageSize).ceil();
+          final firstMember = totalCount == 0 ? 0 : _pageIndex * _pageSize + 1;
+          final lastMember = _pageIndex * _pageSize + members.length;
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -56,29 +99,55 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                 children: [
                   Text(
                     '${widget.orgCode} Student Roster',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: navy),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: navy,
+                    ),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: navy,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      '${filtered.length} ${filtered.length == 1 ? 'member' : 'members'}',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: gold),
+                      snapshot.hasData
+                          ? '$totalCount ${totalCount == 1 ? 'member' : 'members'}'
+                          : '— members',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: gold,
+                      ),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
               TextField(
-                onChanged: (v) => setState(() => _search = v),
+                onChanged: (value) {
+                  _search = value;
+                  _searchDebounce?.cancel();
+                  _searchDebounce = Timer(
+                    const Duration(milliseconds: 350),
+                        () {
+                      if (mounted) _reload(resetPage: true);
+                    },
+                  );
+                },
                 style: const TextStyle(fontSize: 13, color: navy),
                 decoration: InputDecoration(
-                  hintText: 'Search name, SR-Code, or email...',
+                  hintText: 'Search student names...',
                   hintStyle: const TextStyle(fontSize: 12.5, color: slateSub),
-                  prefixIcon: const Icon(Icons.search, size: 19, color: slateSub),
+                  prefixIcon: const Icon(
+                    Icons.search,
+                    size: 19,
+                    color: slateSub,
+                  ),
                   filled: true,
                   fillColor: const Color(0xFFF8FAFC),
                   contentPadding: const EdgeInsets.symmetric(vertical: 10),
@@ -96,14 +165,25 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
-                  children: ['All', '1st Year', '2nd Year', '3rd Year', '4th Year'].map((yr) {
-                    final selected = _yearFilter == yr;
+                  children:
+                  [
+                    'All',
+                    '1st Year',
+                    '2nd Year',
+                    '3rd Year',
+                    '4th Year',
+                  ].map((year) {
+                    final selected = _yearFilter == year;
                     return Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
-                        label: Text(yr),
+                        label: Text(year),
                         selected: selected,
-                        onSelected: (_) => setState(() => _yearFilter = yr),
+                        onSelected: (value) {
+                          if (!value) return;
+                          _yearFilter = year;
+                          _reload(resetPage: true);
+                        },
                         selectedColor: navy,
                         backgroundColor: const Color(0xFFF8FAFC),
                         labelStyle: TextStyle(
@@ -122,63 +202,123 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                   padding: EdgeInsets.all(24),
                   child: Center(child: CircularProgressIndicator(color: navy)),
                 )
-              else if (filtered.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 20),
+              else if (snapshot.hasError)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
                   child: Center(
                     child: Text(
-                      'No matching student members found.',
-                      style: TextStyle(fontSize: 12.5, color: slateSub),
+                      'Could not load student roster: ${snapshot.error}',
+                      style: const TextStyle(fontSize: 12.5, color: slateSub),
+                      textAlign: TextAlign.center,
                     ),
                   ),
                 )
-              else
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, __) => const Divider(height: 16, color: cardBorder),
-                  itemBuilder: (context, index) {
-                    final student = filtered[index];
-                    return Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 19,
-                          backgroundColor: const Color(0xFFF1F5F9),
-                          child: Text(
-                            student.fullName.isNotEmpty ? student.fullName[0].toUpperCase() : 'S',
-                            style: const TextStyle(fontWeight: FontWeight.w800, color: navy),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                student.fullName,
+              else if (members.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 20),
+                    child: Center(
+                      child: Text(
+                        'No matching student members found.',
+                        style: TextStyle(fontSize: 12.5, color: slateSub),
+                      ),
+                    ),
+                  )
+                else ...[
+                    ListView.separated(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: members.length,
+                      separatorBuilder: (_, _) =>
+                      const Divider(height: 16, color: cardBorder),
+                      itemBuilder: (context, index) {
+                        final student = members[index];
+                        return Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 19,
+                              backgroundColor: const Color(0xFFF1F5F9),
+                              child: Text(
+                                student.fullName.isNotEmpty
+                                    ? student.fullName[0].toUpperCase()
+                                    : 'S',
                                 style: const TextStyle(
-                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w800,
                                   color: navy,
                                 ),
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${student.studentNumber} • ${student.program} • ${student.yearLevel}',
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: slateSub,
-                                ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    student.fullName,
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: navy,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${student.studentNumber} • ${student.program} • ${student.yearLevel}',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: slateSub,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Showing $firstMember–$lastMember of $totalCount',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: slateSub,
+                            ),
                           ),
                         ),
+                        IconButton(
+                          tooltip: 'Previous page',
+                          onPressed: _pageIndex > 0
+                              ? () => _goToPage(_pageIndex - 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_left),
+                          color: navy,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        Text(
+                          'Page ${_pageIndex + 1} of $pageCount',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: navy,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Next page',
+                          onPressed: _pageIndex + 1 < pageCount
+                              ? () => _goToPage(_pageIndex + 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_right),
+                          color: navy,
+                          visualDensity: VisualDensity.compact,
+                        ),
                       ],
-                    );
-                  },
-                ),
+                    ),
+                  ],
             ],
           );
         },

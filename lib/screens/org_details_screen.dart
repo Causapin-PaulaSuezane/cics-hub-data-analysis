@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/campus_post.dart';
 import '../services/portal_repository.dart';
 import '../widgets/org_logo_avatar.dart';
+import '../widgets/org_member_directory_card.dart';
 import '../widgets/portal_background.dart';
 import 'event_details_screen.dart';
 import 'organizations_screen.dart';
@@ -823,6 +824,13 @@ class _OrgDetailsScreenState extends State<OrgDetailsScreen> {
                         org: org,
                         canEdit: canEditThisOrg,
                       ),
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // Card 4: Student Member Directory Roster with Search & Pagination
+                    _centeredBody(
+                      OrgMemberDirectoryCard(orgCode: org.code),
                     ),
 
                     const SizedBox(height: 24),
