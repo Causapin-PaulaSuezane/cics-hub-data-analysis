@@ -179,27 +179,8 @@ flutter run
 - Never expose Supabase service-role keys in the client application.
 - Use secure authentication and database access policies.
 
-## 🤝 Contributing
-
-Contributions and improvements are welcome.
-
-1. Fork the repository.
-2. Create a new feature branch.
-3. Commit your changes.
-4. Push your branch.
-5. Open a pull request.
-
-## 📄 License
-
-No license has been specified for this repository yet.
 
 ---
-
-<p align="center">
-  <b>Department Organization Portal</b><br/>
-  Connecting Students. Empowering Organizations. Strengthening Campus Communities.
-</p>
-
 <p align="center">
   Developed for the College of Informatics and Computing Studies (CICS).
 </p>
