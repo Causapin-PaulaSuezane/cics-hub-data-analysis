@@ -150,21 +150,42 @@ The following technologies are used to develop and operate the application.
 The project files are organized into folders based on their responsibilities.
 
 ```text
+
 dept-org-portal/
+│
+├── android/
+├── ios/
+├── macos/
+├── web/
+├── windows/
 │
 ├── assets/
 │   └── images/
+│       ├── access_logo.png
+│       ├── cics_logo.png
+│       ├── cics_sc_logo.png
+│       ├── intess_logo.png
+│       ├── jpcs_logo.png
+│       └── readme-banner.png
 │
 ├── lib/
 │   ├── main.dart
 │   ├── models/
+│   │   └── campus_post.dart
 │   ├── screens/
 │   ├── services/
+│   │   └── portal_repository.dart
 │   └── widgets/
 │
 ├── test/
+│   └── widget_test.dart
+│
+├── analysis_options.yaml
 ├── pubspec.yaml
+├── pubspec.lock
+├── .gitignore
 └── README.md
+
 ```
 
 **What do these folders contain?**
