@@ -96,13 +96,138 @@ class _MainNavShellState extends State<MainNavShell> {
   String _homeOrgFilter = 'All';
 
   StreamSubscription<List<CampusPost>>? _postSub;
+  StreamSubscription<List<JsonRow>>? _notifSub;
+  StreamSubscription<RemoteMessage>? _foregroundMsgSub;
   Set<String>? _knownPostIds;
+  Set<String>? _knownNotifIds;
+  final Set<String> _recentAlertKeys = {};
 
   @override
   void initState() {
     super.initState();
     _listenForNewAnnouncements();
+    _listenForPortalAlerts();
     _initPushNotifications();
+  }
+
+  void _showInAppAlert({
+    required String title,
+    required String body,
+    String? orgCode,
+    String? dedupeKey,
+  }) {
+    if (!mounted) return;
+    final key = dedupeKey ?? '$title|$body';
+    if (_recentAlertKeys.contains(key)) return;
+    _recentAlertKeys.add(key);
+    Future.delayed(const Duration(seconds: 6), () {
+      _recentAlertKeys.remove(key);
+    });
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        backgroundColor: const Color(0xFF0F2547),
+        duration: const Duration(seconds: 5),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFFD4AF37), width: 1.2),
+        ),
+        content: Row(
+          children: [
+            const Icon(Icons.notifications_active_rounded,
+                color: Color(0xFFD4AF37)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFD4AF37),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    body,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        action: SnackBarAction(
+          label: 'VIEW',
+          textColor: const Color(0xFFD4AF37),
+          onPressed: () {
+            if (orgCode != null && orgCode.isNotEmpty) {
+              _openOrgInFeed(orgCode);
+            } else {
+              setState(() => _selectedIndex = 0);
+            }
+          },
+        ),
+      ),
+    );
+
+    Future.delayed(const Duration(seconds: 5), () {
+      controller.close();
+    });
+  }
+
+  void _listenForPortalAlerts() {
+    _notifSub =
+        PortalRepository.instance.watchMyNotifications().listen((notifications) {
+      final currentIds = notifications
+          .map((n) => n['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+
+      if (_knownNotifIds == null) {
+        _knownNotifIds = currentIds;
+        return;
+      }
+
+      final newItems = notifications.where((n) {
+        final id = n['id']?.toString() ?? '';
+        return id.isNotEmpty &&
+            !_knownNotifIds!.contains(id) &&
+            n['is_read'] != true;
+      }).toList();
+
+      _knownNotifIds = currentIds;
+
+      if (newItems.isNotEmpty && mounted) {
+        final item = newItems.first;
+        final notifId = item['id']?.toString() ?? '';
+        final title = item['title']?.toString() ?? 'CICS Hub Notification';
+        final message =
+            item['message']?.toString() ?? 'You have a new update.';
+        final orgCode = item['org_code']?.toString();
+        _showInAppAlert(
+          title: title,
+          body: message,
+          orgCode: orgCode,
+          dedupeKey: notifId.isNotEmpty ? 'notif_$notifId' : '$title|$message',
+        );
+      }
+    });
   }
 
   Future<void> _initPushNotifications() async {
@@ -120,6 +245,28 @@ class _MainNavShellState extends State<MainNavShell> {
             .update({'fcm_token': newToken})
             .eq('id', uid);
       }
+    });
+
+    _foregroundMsgSub =
+        FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      if (!mounted) return;
+      final title = message.notification?.title ??
+          message.data['title']?.toString() ??
+          'CICS Hub Notification';
+      final body = message.notification?.body ??
+          message.data['message']?.toString() ??
+          message.data['body']?.toString() ??
+          'You have a new update.';
+      final notifId = message.data['notification_id']?.toString();
+      final orgCode = message.data['org_code']?.toString();
+      _showInAppAlert(
+        title: title,
+        body: body,
+        orgCode: orgCode,
+        dedupeKey: (notifId != null && notifId.isNotEmpty)
+            ? 'notif_$notifId'
+            : '$title|$body',
+      );
     });
 
     FirebaseMessaging.onMessageOpenedApp.listen((_) {
@@ -220,6 +367,8 @@ class _MainNavShellState extends State<MainNavShell> {
   @override
   void dispose() {
     _postSub?.cancel();
+    _notifSub?.cancel();
+    _foregroundMsgSub?.cancel();
     super.dispose();
   }
 
@@ -983,34 +1132,66 @@ class _CampusHomeScreenState extends State<CampusHomeScreen> {
                             ],
                           ),
                           if (isOfficer)
-                            Container(
-                              padding: const EdgeInsets.fromLTRB(6, 4, 12, 4),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.10),
-                                borderRadius: BorderRadius.circular(22),
-                                border: Border.all(
-                                  color: gold.withValues(alpha: 0.55),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                StreamBuilder<List<JsonRow>>(
+                                  stream: repo.watchMyNotifications(),
+                                  builder: (context, notifSnap) {
+                                    final list =
+                                        notifSnap.data ?? const <JsonRow>[];
+                                    final unread = list
+                                        .where((n) => n['is_read'] != true)
+                                        .length;
+                                    return IconButton(
+                                      onPressed: () =>
+                                          _openNotificationsSheet(context, list),
+                                      tooltip: 'Notifications',
+                                      icon: Badge(
+                                        isLabelVisible: unread > 0,
+                                        label: Text('$unread'),
+                                        backgroundColor:
+                                        const Color(0xFFDC2626),
+                                        child: const Icon(
+                                          Icons.notifications_outlined,
+                                          color: gold,
+                                          size: 22,
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  OrgLogoAvatar(
-                                    orgCode: user.orgCode,
-                                    size: 22,
-                                  ),
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    '${user.orgCode} ADMIN',
-                                    style: const TextStyle(
-                                      color: gold,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 0.5,
+                                Container(
+                                  padding:
+                                  const EdgeInsets.fromLTRB(6, 4, 12, 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.10),
+                                    borderRadius: BorderRadius.circular(22),
+                                    border: Border.all(
+                                      color: gold.withValues(alpha: 0.55),
                                     ),
                                   ),
-                                ],
-                              ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      OrgLogoAvatar(
+                                        orgCode: user.orgCode,
+                                        size: 22,
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Text(
+                                        '${user.orgCode} ADMIN',
+                                        style: const TextStyle(
+                                          color: gold,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             )
                           else
                             Row(

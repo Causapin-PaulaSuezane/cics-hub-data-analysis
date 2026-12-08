@@ -60,3 +60,5 @@ supabase/.temp/
 
 # Local IDE metadata (prevents noisy diffs)
 .idea/
+
+android/build/

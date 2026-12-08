@@ -7,6 +7,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 typedef JsonRow = Map<String, dynamic>;
 typedef OrgProfileMap = Map<String, JsonRow>;
 typedef TaskCountMap = Map<String, int>;
+typedef StringMap = Map<String, String>;
 
 class UserProfile {
   final String id;
@@ -119,7 +120,37 @@ class PortalRepository extends ChangeNotifier {
       ..addAll(rows.map((r) => r['post_id'].toString()));
   }
 
+  /// Fetches officer profile IDs for a given organization code (e.g., 'ACCESS').
+  Future<List<String>> _fetchOfficerIdsForOrg(String orgCode) async {
+    try {
+      final rows = await _client
+          .from('profiles')
+          .select('id')
+          .eq('role', 'officer')
+          .eq('org_code', orgCode);
+
+      return rows
+          .map((r) => r['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toList();
+    } catch (e) {
+      debugPrint('Failed to fetch officers for $orgCode: $e');
+      return const [];
+    }
+  }
+
+  /// Inserts notification rows into `portal_notifications` without breaking the primary action.
+  Future<void> _insertNotifications(List<JsonRow> rows) async {
+    if (rows.isEmpty) return;
+    try {
+      await _client.from('portal_notifications').insert(rows);
+    } catch (e) {
+      debugPrint('Portal notification insert skipped/failed: $e');
+    }
+  }
+
   /// Toggles task completion locally AND upserts into `student_tasks` in Supabase.
+  /// When a student marks a task as done, notifies the organization's officers.
   Future<void> togglePostDone(CampusPost post) async {
     post.isDone = !post.isDone;
     if (post.isDone) {
@@ -136,6 +167,26 @@ class PortalRepository extends ChangeNotifier {
         'post_id': post.id,
         'is_done': post.isDone,
       });
+
+      if (post.isDone && currentUser.role == 'student') {
+        final studentName = currentUser.fullName.trim().isNotEmpty
+            ? currentUser.fullName.trim()
+            : 'A student';
+        final officerIds = await _fetchOfficerIdsForOrg(post.orgCode);
+
+        await _insertNotifications(
+          officerIds
+              .map((officerId) => {
+                    'recipient_id': officerId,
+                    'org_code': post.orgCode,
+                    'post_id': post.id,
+                    'title': '${post.orgCode} Requirement Completed',
+                    'message': '$studentName marked "${post.title}" as done.',
+                    'is_read': false,
+                  })
+              .toList(),
+        );
+      }
     }
   }
 
@@ -418,7 +469,7 @@ class PortalRepository extends ChangeNotifier {
     );
 
     if (rows is List) {
-      return rows.whereType().map((r) => JsonRow.from(r)).toList();
+      return rows.whereType<Map>().map((r) => JsonRow.from(r)).toList();
     }
     return const [];
   }
@@ -483,6 +534,7 @@ class PortalRepository extends ChangeNotifier {
   }
 
   /// Student taps "Join" on an org card (or re-applies after rejection).
+  /// Notifies officers of that organization.
   Future<void> requestOrgMembership(String orgCode) async {
     final userId = _client.auth.currentUser!.id;
     await _client.from('org_memberships').upsert(
@@ -495,10 +547,27 @@ class PortalRepository extends ChangeNotifier {
       },
       onConflict: 'user_id,org_code',
     );
+
+    final studentName = currentUser.fullName.trim().isNotEmpty
+        ? currentUser.fullName.trim()
+        : 'A student';
+    final officerIds = await _fetchOfficerIdsForOrg(orgCode);
+
+    await _insertNotifications(
+      officerIds
+          .map((officerId) => {
+                'recipient_id': officerId,
+                'org_code': orgCode,
+                'title': 'New $orgCode Join Request',
+                'message': '$studentName applied to join $orgCode.',
+                'is_read': false,
+              })
+          .toList(),
+    );
   }
 
   /// Student directory fetches current status per org ('approved', 'pending', or 'rejected').
-  Future<Map<String, String>> fetchMyMembershipStatuses() async {
+  Future<StringMap> fetchMyMembershipStatuses() async {
     final userId = _client.auth.currentUser!.id;
     final rows = await _client
         .from('org_memberships')
@@ -514,7 +583,8 @@ class PortalRepository extends ChangeNotifier {
   Future<List<JsonRow>> fetchPendingOrgRequests(String orgCode) async {
     final rows = await _client
         .from('org_memberships')
-        .select('id, org_code, status, created_at, profiles!inner(id, full_name, student_number, program, year_level, email)')
+        .select(
+            'id, user_id, org_code, status, created_at, profiles!inner(id, full_name, student_number, program, year_level, email)')
         .eq('org_code', orgCode)
         .eq('status', 'pending')
         .order('created_at', ascending: true);
@@ -523,17 +593,36 @@ class PortalRepository extends ChangeNotifier {
   }
 
   /// Officer approves or rejects a student's membership request.
+  /// When approved, notifies the student.
   Future<void> reviewMembershipRequest({
     required String membershipId,
     required bool approve,
   }) async {
-    await _client
+    final updatedRow = await _client
         .from('org_memberships')
         .update({
-      'status': approve ? 'approved' : 'rejected',
-      'updated_at': DateTime.now().toIso8601String(),
-    })
-        .eq('id', membershipId);
+          'status': approve ? 'approved' : 'rejected',
+          'updated_at': DateTime.now().toIso8601String(),
+        })
+        .eq('id', membershipId)
+        .select('user_id, org_code')
+        .maybeSingle();
+
+    if (approve && updatedRow != null) {
+      final studentId = updatedRow['user_id']?.toString() ?? '';
+      final orgCode = updatedRow['org_code']?.toString() ?? '';
+      if (studentId.isNotEmpty && orgCode.isNotEmpty) {
+        await _insertNotifications([
+          {
+            'recipient_id': studentId,
+            'org_code': orgCode,
+            'title': '$orgCode Membership Approved',
+            'message':
+                'Your application to join $orgCode has been accepted.',
+            'is_read': false,
+          },
+        ]);
+      }
+    }
   }
 }
-

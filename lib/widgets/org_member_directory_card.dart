@@ -32,16 +32,16 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
   String _formatEmail(UserProfile student) {
     if (student.email.trim().isNotEmpty) return student.email.trim();
     final cleaned =
-    student.studentNumber.trim().replaceFirst(RegExp(r'^20'), '');
+        student.studentNumber.trim().replaceFirst(RegExp(r'^20'), '');
     return '$cleaned@g.batstate-u.edu.ph';
   }
 
   List<UserProfile> _applyFilters(
-      List<UserProfile> allMembers, {
-        required String search,
-        required String yearFilter,
-        required bool sortAscending,
-      }) {
+    List<UserProfile> allMembers, {
+    required String search,
+    required String yearFilter,
+    required bool sortAscending,
+  }) {
     final q = search.trim().toLowerCase();
     final list = allMembers.where((m) {
       final matchesYear = yearFilter == 'All' || m.yearLevel == yearFilter;
@@ -97,7 +97,7 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
               backgroundColor: Colors.white,
               surfaceTintColor: Colors.transparent,
               insetPadding:
-              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+                  const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(24),
               ),
@@ -139,15 +139,15 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                             onPressed: filtered.isEmpty
                                 ? null
                                 : () {
-                              final emails = filtered
-                                  .map(_formatEmail)
-                                  .where((e) => e.isNotEmpty)
-                                  .join(', ');
-                              _copyToClipboard(
-                                emails,
-                                '${filtered.length} member emails',
-                              );
-                            },
+                                    final emails = filtered
+                                        .map(_formatEmail)
+                                        .where((e) => e.isNotEmpty)
+                                        .join(', ');
+                                    _copyToClipboard(
+                                      emails,
+                                      '${filtered.length} member emails',
+                                    );
+                                  },
                             icon: const Icon(Icons.copy_all_rounded, size: 16),
                             label: const Text(
                               'Copy Emails',
@@ -190,16 +190,16 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                                 filled: true,
                                 fillColor: const Color(0xFFF8FAFC),
                                 contentPadding:
-                                const EdgeInsets.symmetric(vertical: 10),
+                                    const EdgeInsets.symmetric(vertical: 10),
                                 border: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(12),
                                   borderSide:
-                                  const BorderSide(color: cardBorder),
+                                      const BorderSide(color: cardBorder),
                                 ),
                                 enabledBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(12),
                                   borderSide:
-                                  const BorderSide(color: cardBorder),
+                                      const BorderSide(color: cardBorder),
                                 ),
                               ),
                             ),
@@ -241,8 +241,8 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                             final count = yr == 'All'
                                 ? allMembers.length
                                 : allMembers
-                                .where((m) => m.yearLevel == yr)
-                                .length;
+                                    .where((m) => m.yearLevel == yr)
+                                    .length;
                             return Padding(
                               padding: const EdgeInsets.only(right: 6),
                               child: ChoiceChip(
@@ -266,19 +266,19 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                       Expanded(
                         child: filtered.isEmpty
                             ? const Center(
-                          child: Text(
-                            'No matching student members found.',
-                            style:
-                            TextStyle(fontSize: 13, color: slateSub),
-                          ),
-                        )
+                                child: Text(
+                                  'No matching student members found.',
+                                  style:
+                                      TextStyle(fontSize: 13, color: slateSub),
+                                ),
+                              )
                             : ListView.separated(
-                          itemCount: filtered.length,
-                          separatorBuilder: (_, __) => const Divider(
-                              height: 14, color: cardBorder),
-                          itemBuilder: (context, index) =>
-                              _buildMemberTile(filtered[index]),
-                        ),
+                                itemCount: filtered.length,
+                                separatorBuilder: (_, _) => const Divider(
+                                    height: 14, color: cardBorder),
+                                itemBuilder: (context, index) =>
+                                    _buildMemberTile(filtered[index]),
+                              ),
                       ),
                     ],
                   ),
@@ -296,7 +296,7 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
     const slateSub = Color(0xFF64748B);
     final email = _formatEmail(student);
     final srCode =
-    student.studentNumber.trim().replaceFirst(RegExp(r'^20'), '');
+        student.studentNumber.trim().replaceFirst(RegExp(r'^20'), '');
 
     return Row(
       children: [
@@ -375,7 +375,7 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
               _copyToClipboard(email, '${student.fullName}\'s email'),
           tooltip: 'Copy email ($email)',
           icon:
-          const Icon(Icons.content_copy_rounded, size: 16, color: slateSub),
+              const Icon(Icons.content_copy_rounded, size: 16, color: slateSub),
         ),
       ],
     );
@@ -421,18 +421,25 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 10,
                 children: [
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        '${widget.orgCode} Student Roster',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: navy,
+                      Flexible(
+                        child: Text(
+                          '${widget.orgCode} Student Roster',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: navy,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -487,13 +494,13 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                       decoration: InputDecoration(
                         hintText: 'Search name, SR-Code, or email...',
                         hintStyle:
-                        const TextStyle(fontSize: 12.5, color: slateSub),
+                            const TextStyle(fontSize: 12.5, color: slateSub),
                         prefixIcon: const Icon(Icons.search,
                             size: 19, color: slateSub),
                         filled: true,
                         fillColor: const Color(0xFFF8FAFC),
                         contentPadding:
-                        const EdgeInsets.symmetric(vertical: 10),
+                            const EdgeInsets.symmetric(vertical: 10),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                           borderSide: const BorderSide(color: cardBorder),
@@ -577,38 +584,38 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                   ),
                 )
               else ...[
-                  ListView.separated(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: visibleMembers.length,
-                    separatorBuilder: (_, __) =>
-                    const Divider(height: 16, color: cardBorder),
-                    itemBuilder: (context, index) =>
-                        _buildMemberTile(visibleMembers[index]),
-                  ),
-                  if (hasMore) ...[
-                    const SizedBox(height: 14),
-                    OutlinedButton.icon(
-                      onPressed: () => _openFullRosterModal(allMembers),
-                      icon: const Icon(Icons.groups_rounded, size: 17),
-                      label: Text(
-                        'View All ${filtered.length} Members',
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: navy,
-                        side: const BorderSide(color: cardBorder),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
+                ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: visibleMembers.length,
+                  separatorBuilder: (_, _) =>
+                      const Divider(height: 16, color: cardBorder),
+                  itemBuilder: (context, index) =>
+                      _buildMemberTile(visibleMembers[index]),
+                ),
+                if (hasMore) ...[
+                  const SizedBox(height: 14),
+                  OutlinedButton.icon(
+                    onPressed: () => _openFullRosterModal(allMembers),
+                    icon: const Icon(Icons.groups_rounded, size: 17),
+                    label: Text(
+                      'View All ${filtered.length} Members',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                  ],
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: navy,
+                      side: const BorderSide(color: cardBorder),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
                 ],
+              ],
             ],
           );
         },
