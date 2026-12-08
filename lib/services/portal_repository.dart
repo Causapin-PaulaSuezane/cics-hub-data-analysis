@@ -44,6 +44,14 @@ class UserProfile {
   }
 }
 
+
+class OrgStudentMemberPage {
+  final List<UserProfile> members;
+  final int totalCount;
+
+  const OrgStudentMemberPage({required this.members, required this.totalCount});
+}
+
 class PortalRepository extends ChangeNotifier {
   PortalRepository._();
 
@@ -431,6 +439,47 @@ class PortalRepository extends ChangeNotifier {
         .toList()
       ..sort((a, b) => a.fullName.compareTo(b.fullName));
     return members;
+  /// Fetches registered student members within the officer's organizational scope.
+  /// ACCESS -> BSCS; INTESS -> BSIT; JPCS / CICS SC -> all CICS students.
+  Future<OrgStudentMemberPage> fetchOrgStudentMembersPage({
+    required String orgCode,
+    required int page,
+    required int pageSize,
+    String search = '',
+    String yearLevel = 'All',
+  }) async {
+    var query = _client
+        .from('profiles')
+        .select(
+      'id, email, full_name, student_number, program, year_level, role, org_code',
+    )
+        .eq('role', 'student');
+
+    final code = orgCode.toUpperCase();
+    if (code == 'ACCESS') {
+      query = query.eq('program', 'BSCS');
+    } else if (code == 'INTESS') {
+      query = query.eq('program', 'BSIT');
+    }
+
+    final trimmedSearch = search.trim();
+    if (trimmedSearch.isNotEmpty) {
+      query = query.ilike('full_name', '%$trimmedSearch%');
+    }
+    if (yearLevel != 'All') {
+      query = query.eq('year_level', yearLevel);
+    }
+
+    final offset = page * pageSize;
+    final response = await query
+        .order('full_name', ascending: true)
+        .order('id', ascending: true)
+        .range(offset, offset + pageSize - 1)
+        .count(CountOption.exact);
+    return OrgStudentMemberPage(
+      members: response.data.map((row) => UserProfile.fromMap(row)).toList(),
+      totalCount: response.count,
+    );
   }
 
   /// Fetches aggregated student task completion counts keyed by post ID (officers only).

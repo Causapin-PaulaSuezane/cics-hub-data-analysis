@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../services/portal_repository.dart';
 
 class OrgMemberDirectoryCard extends StatefulWidget {
@@ -15,18 +18,64 @@ class OrgMemberDirectoryCard extends StatefulWidget {
 }
 
 class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
-  static const int _previewLimit = 5;
+  static const int _pageSize = 20;
 
-  late Future<List<UserProfile>> _membersFuture;
+  late Future<OrgStudentMemberPage> _membersFuture;
+  Future<List<UserProfile>>? _allMembersFuture;
   String _search = '';
   String _yearFilter = 'All';
   bool _sortAscending = true;
+  int _pageIndex = 0;
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
-    _membersFuture =
+    _membersFuture = _fetchMembers();
+    _allMembersFuture =
         PortalRepository.instance.fetchOrgStudentMembers(widget.orgCode);
+  }
+
+  @override
+  void didUpdateWidget(covariant OrgMemberDirectoryCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.orgCode != widget.orgCode) {
+      _pageIndex = 0;
+      _membersFuture = _fetchMembers();
+      _allMembersFuture =
+          PortalRepository.instance.fetchOrgStudentMembers(widget.orgCode);
+    }
+  }
+
+  Future<OrgStudentMemberPage> _fetchMembers() {
+    return PortalRepository.instance.fetchOrgStudentMembersPage(
+      orgCode: widget.orgCode,
+      page: _pageIndex,
+      pageSize: _pageSize,
+      search: _search,
+      yearLevel: _yearFilter,
+    );
+  }
+
+  void _reload({bool resetPage = false}) {
+    _searchDebounce?.cancel();
+    setState(() {
+      if (resetPage) _pageIndex = 0;
+      _membersFuture = _fetchMembers();
+    });
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
+
+  void _goToPage(int page) {
+    setState(() {
+      _pageIndex = page;
+      _membersFuture = _fetchMembers();
+    });
   }
 
   String _formatEmail(UserProfile student) {
@@ -70,11 +119,21 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
     );
   }
 
-  void _openFullRosterModal(List<UserProfile> allMembers) {
+  Future<void> _openFullRosterModal(List<UserProfile> fallbackMembers) async {
     const navy = Color(0xFF0F2547);
     const gold = Color(0xFFD4AF37);
     const slateSub = Color(0xFF64748B);
     const cardBorder = Color(0xFFE2E8F0);
+
+    List<UserProfile> allMembers = fallbackMembers;
+    try {
+      allMembers = await (_allMembersFuture ??
+          PortalRepository.instance.fetchOrgStudentMembers(widget.orgCode));
+    } catch (_) {
+      allMembers = fallbackMembers;
+    }
+
+    if (!mounted) return;
 
     String modalSearch = _search;
     String modalYear = _yearFilter;
@@ -401,22 +460,23 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
           ),
         ],
       ),
-      child: FutureBuilder<List<UserProfile>>(
+      child: FutureBuilder<OrgStudentMemberPage>(
         future: _membersFuture,
         builder: (context, snapshot) {
-          final allMembers = snapshot.data ?? const <UserProfile>[];
-          final filtered = _applyFilters(
-            allMembers,
-            search: _search,
-            yearFilter: _yearFilter,
-            sortAscending: _sortAscending,
-          );
-
-          final isSearching = _search.trim().isNotEmpty;
-          final visibleMembers = isSearching
-              ? filtered
-              : filtered.take(_previewLimit).toList();
-          final hasMore = !isSearching && filtered.length > _previewLimit;
+          final result = snapshot.data;
+          final rawMembers = result?.members ?? const <UserProfile>[];
+          final members = List<UserProfile>.of(rawMembers)
+            ..sort((a, b) {
+              final cmp = a.fullName
+                  .toLowerCase()
+                  .compareTo(b.fullName.toLowerCase());
+              return _sortAscending ? cmp : -cmp;
+            });
+          final totalCount = result?.totalCount ?? 0;
+          final pageCount =
+              totalCount == 0 ? 1 : (totalCount / _pageSize).ceil();
+          final firstMember = totalCount == 0 ? 0 : _pageIndex * _pageSize + 1;
+          final lastMember = _pageIndex * _pageSize + members.length;
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -445,13 +505,17 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: navy,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          '${allMembers.length} ${allMembers.length == 1 ? 'member' : 'members'}',
+                          snapshot.hasData
+                              ? '$totalCount ${totalCount == 1 ? 'member' : 'members'}'
+                              : '— members',
                           style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
@@ -461,9 +525,9 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                       ),
                     ],
                   ),
-                  if (allMembers.isNotEmpty)
+                  if (totalCount > 0)
                     OutlinedButton.icon(
-                      onPressed: () => _openFullRosterModal(allMembers),
+                      onPressed: () => _openFullRosterModal(members),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: navy,
                         side: const BorderSide(color: cardBorder),
@@ -489,14 +553,26 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                 children: [
                   Expanded(
                     child: TextField(
-                      onChanged: (v) => setState(() => _search = v),
+                      onChanged: (value) {
+                        _search = value;
+                        _searchDebounce?.cancel();
+                        _searchDebounce = Timer(
+                          const Duration(milliseconds: 350),
+                          () {
+                            if (mounted) _reload(resetPage: true);
+                          },
+                        );
+                      },
                       style: const TextStyle(fontSize: 13, color: navy),
                       decoration: InputDecoration(
                         hintText: 'Search name, SR-Code, or email...',
                         hintStyle:
                             const TextStyle(fontSize: 12.5, color: slateSub),
-                        prefixIcon: const Icon(Icons.search,
-                            size: 19, color: slateSub),
+                        prefixIcon: const Icon(
+                          Icons.search,
+                          size: 19,
+                          color: slateSub,
+                        ),
                         filled: true,
                         fillColor: const Color(0xFFF8FAFC),
                         contentPadding:
@@ -543,18 +619,19 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                     '1st Year',
                     '2nd Year',
                     '3rd Year',
-                    '4th Year'
-                  ].map((yr) {
-                    final selected = _yearFilter == yr;
-                    final count = yr == 'All'
-                        ? allMembers.length
-                        : allMembers.where((m) => m.yearLevel == yr).length;
+                    '4th Year',
+                  ].map((year) {
+                    final selected = _yearFilter == year;
                     return Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
-                        label: Text('$yr ($count)'),
+                        label: Text(year),
                         selected: selected,
-                        onSelected: (_) => setState(() => _yearFilter = yr),
+                        onSelected: (value) {
+                          if (!value) return;
+                          _yearFilter = year;
+                          _reload(resetPage: true);
+                        },
                         selectedColor: navy,
                         backgroundColor: const Color(0xFFF8FAFC),
                         labelStyle: TextStyle(
@@ -573,7 +650,18 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                   padding: EdgeInsets.all(24),
                   child: Center(child: CircularProgressIndicator(color: navy)),
                 )
-              else if (visibleMembers.isEmpty)
+              else if (snapshot.hasError)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  child: Center(
+                    child: Text(
+                      'Could not load student roster: ${snapshot.error}',
+                      style: const TextStyle(fontSize: 12.5, color: slateSub),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              else if (members.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 20),
                   child: Center(
@@ -587,19 +675,61 @@ class _OrgMemberDirectoryCardState extends State<OrgMemberDirectoryCard> {
                 ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  itemCount: visibleMembers.length,
+                  itemCount: members.length,
                   separatorBuilder: (_, _) =>
                       const Divider(height: 16, color: cardBorder),
                   itemBuilder: (context, index) =>
-                      _buildMemberTile(visibleMembers[index]),
+                      _buildMemberTile(members[index]),
                 ),
-                if (hasMore) ...[
-                  const SizedBox(height: 14),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Showing $firstMember–$lastMember of $totalCount',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: slateSub,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Previous page',
+                      onPressed: _pageIndex > 0
+                          ? () => _goToPage(_pageIndex - 1)
+                          : null,
+                      icon: const Icon(Icons.chevron_left),
+                      color: navy,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    Text(
+                      'Page ${_pageIndex + 1} of $pageCount',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: navy,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Next page',
+                      onPressed: _pageIndex + 1 < pageCount
+                          ? () => _goToPage(_pageIndex + 1)
+                          : null,
+                      icon: const Icon(Icons.chevron_right),
+                      color: navy,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
+                if (totalCount > 5) ...[
+                  const SizedBox(height: 10),
                   OutlinedButton.icon(
-                    onPressed: () => _openFullRosterModal(allMembers),
+                    onPressed: () => _openFullRosterModal(members),
                     icon: const Icon(Icons.groups_rounded, size: 17),
                     label: Text(
-                      'View All ${filtered.length} Members',
+                      'View All $totalCount Members',
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
