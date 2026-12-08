@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'firebase_options.dart';
 import 'models/campus_post.dart';
 import 'screens/checklist_screen.dart';
 import 'screens/create_post_screen.dart';
@@ -14,8 +17,21 @@ import 'services/portal_repository.dart';
 import 'widgets/org_logo_avatar.dart';
 import 'widgets/portal_background.dart';
 
+@pragma('vm:entry-point')
+Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
 
   await Supabase.initialize(
     url: 'https://npkqnmibhmpumcuxnouy.supabase.co',
@@ -80,32 +96,205 @@ class _MainNavShellState extends State<MainNavShell> {
   String _homeOrgFilter = 'All';
 
   StreamSubscription<List<CampusPost>>? _postSub;
+  StreamSubscription<List<JsonRow>>? _notifSub;
+  StreamSubscription<RemoteMessage>? _foregroundMsgSub;
   Set<String>? _knownPostIds;
+  Set<String>? _knownNotifIds;
+  final Set<String> _recentAlertKeys = {};
 
   @override
   void initState() {
     super.initState();
     _listenForNewAnnouncements();
+    _listenForPortalAlerts();
+    _initPushNotifications();
+  }
+
+  void _showInAppAlert({
+    required String title,
+    required String body,
+    String? orgCode,
+    String? dedupeKey,
+  }) {
+    if (!mounted) return;
+    final key = dedupeKey ?? '$title|$body';
+    if (_recentAlertKeys.contains(key)) return;
+    _recentAlertKeys.add(key);
+    Future.delayed(const Duration(seconds: 6), () {
+      _recentAlertKeys.remove(key);
+    });
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        backgroundColor: const Color(0xFF0F2547),
+        duration: const Duration(seconds: 5),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFFD4AF37), width: 1.2),
+        ),
+        content: Row(
+          children: [
+            const Icon(Icons.notifications_active_rounded,
+                color: Color(0xFFD4AF37)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFD4AF37),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    body,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        action: SnackBarAction(
+          label: 'VIEW',
+          textColor: const Color(0xFFD4AF37),
+          onPressed: () {
+            if (orgCode != null && orgCode.isNotEmpty) {
+              _openOrgInFeed(orgCode);
+            } else {
+              setState(() => _selectedIndex = 0);
+            }
+          },
+        ),
+      ),
+    );
+
+    Future.delayed(const Duration(seconds: 5), () {
+      controller.close();
+    });
+  }
+
+  void _listenForPortalAlerts() {
+    _notifSub =
+        PortalRepository.instance.watchMyNotifications().listen((notifications) {
+      final currentIds = notifications
+          .map((n) => n['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+
+      if (_knownNotifIds == null) {
+        _knownNotifIds = currentIds;
+        return;
+      }
+
+      final newItems = notifications.where((n) {
+        final id = n['id']?.toString() ?? '';
+        return id.isNotEmpty &&
+            !_knownNotifIds!.contains(id) &&
+            n['is_read'] != true;
+      }).toList();
+
+      _knownNotifIds = currentIds;
+
+      if (newItems.isNotEmpty && mounted) {
+        final item = newItems.first;
+        final notifId = item['id']?.toString() ?? '';
+        final title = item['title']?.toString() ?? 'CICS Hub Notification';
+        final message =
+            item['message']?.toString() ?? 'You have a new update.';
+        final orgCode = item['org_code']?.toString();
+        _showInAppAlert(
+          title: title,
+          body: message,
+          orgCode: orgCode,
+          dedupeKey: notifId.isNotEmpty ? 'notif_$notifId' : '$title|$message',
+        );
+      }
+    });
+  }
+
+  Future<void> _initPushNotifications() async {
+    try {
+      await PortalRepository.instance.syncFcmToken();
+    } catch (_) {
+      // Ignore token errors if push permission is denied or unsupported on current target
+    }
+
+    FirebaseMessaging.instance.onTokenRefresh.listen((newToken) async {
+      final uid = Supabase.instance.client.auth.currentUser?.id;
+      if (uid != null && uid.isNotEmpty && newToken.isNotEmpty) {
+        await Supabase.instance.client
+            .from('profiles')
+            .update({'fcm_token': newToken})
+            .eq('id', uid);
+      }
+    });
+
+    _foregroundMsgSub =
+        FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      if (!mounted) return;
+      final title = message.notification?.title ??
+          message.data['title']?.toString() ??
+          'CICS Hub Notification';
+      final body = message.notification?.body ??
+          message.data['message']?.toString() ??
+          message.data['body']?.toString() ??
+          'You have a new update.';
+      final notifId = message.data['notification_id']?.toString();
+      final orgCode = message.data['org_code']?.toString();
+      _showInAppAlert(
+        title: title,
+        body: body,
+        orgCode: orgCode,
+        dedupeKey: (notifId != null && notifId.isNotEmpty)
+            ? 'notif_$notifId'
+            : '$title|$body',
+      );
+    });
+
+    FirebaseMessaging.onMessageOpenedApp.listen((_) {
+      if (mounted) {
+        setState(() => _selectedIndex = 0);
+      }
+    });
+
+    final initialMsg = await FirebaseMessaging.instance.getInitialMessage();
+    if (initialMsg != null && mounted) {
+      setState(() => _selectedIndex = 0);
+    }
   }
 
   void _listenForNewAnnouncements() {
     _postSub = PortalRepository.instance.watchPosts().listen((posts) {
       final currentIds = posts.map((p) => p.id).toSet();
 
-      // First snapshot: record existing posts without popping up notifications
       if (_knownPostIds == null) {
         _knownPostIds = currentIds;
         return;
       }
 
-      // Detect newly added published posts
-      // Detect newly added published posts relevant to the user's program
       final newPosts = posts
           .where((p) =>
-              !_knownPostIds!.contains(p.id) &&
-              p.isPublished &&
-              !p.isArchived &&
-              PortalRepository.instance.isOrgAllowedForCurrentUser(p.orgCode))
+      !_knownPostIds!.contains(p.id) &&
+          p.isPublished &&
+          !p.isArchived)
           .toList();
 
       _knownPostIds = currentIds;
@@ -117,63 +306,69 @@ class _MainNavShellState extends State<MainNavShell> {
   }
 
   void _showAnnouncementPopup(CampusPost post) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          backgroundColor: const Color(0xFF0F2547),
-          duration: const Duration(seconds: 5),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: const BorderSide(color: Color(0xFFD4AF37), width: 1.2),
-          ),
-          content: Row(
-            children: [
-              const Icon(Icons.campaign_rounded, color: Color(0xFFD4AF37)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${post.orgCode} • New ${post.category}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFFD4AF37),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      post.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          action: SnackBarAction(
-            label: 'VIEW',
-            textColor: const Color(0xFFD4AF37),
-            onPressed: () => _openOrgInFeed(post.orgCode),
-          ),
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        backgroundColor: const Color(0xFF0F2547),
+        duration: const Duration(seconds: 5),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFFD4AF37), width: 1.2),
         ),
-      );
+        content: Row(
+          children: [
+            const Icon(Icons.campaign_rounded, color: Color(0xFFD4AF37)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${post.orgCode} • New ${post.category}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFD4AF37),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    post.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        action: SnackBarAction(
+          label: 'VIEW',
+          textColor: const Color(0xFFD4AF37),
+          onPressed: () => _openOrgInFeed(post.orgCode),
+        ),
+      ),
+    );
+
+    Future.delayed(const Duration(seconds: 5), () {
+      controller.close();
+    });
   }
 
   @override
   void dispose() {
     _postSub?.cancel();
+    _notifSub?.cancel();
+    _foregroundMsgSub?.cancel();
     super.dispose();
   }
 
@@ -205,28 +400,28 @@ class _MainNavShellState extends State<MainNavShell> {
       body: pages[_selectedIndex],
       floatingActionButton: isOfficer && _selectedIndex == 0
           ? FloatingActionButton.extended(
-              backgroundColor: const Color(0xFF0F2547),
-              foregroundColor: Colors.white,
-              onPressed: () async {
-                final created = await Navigator.push<bool>(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => CreatePostScreen(
-                      orgCode: PortalRepository.instance.currentUser.orgCode,
-                    ),
-                  ),
-                );
-                if (created == true) setState(() {});
-              },
-              icon: const Icon(
-                Icons.add_circle_outline,
-                color: Color(0xFFD4AF37),
+        backgroundColor: const Color(0xFF0F2547),
+        foregroundColor: Colors.white,
+        onPressed: () async {
+          final created = await Navigator.push<bool>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CreatePostScreen(
+                orgCode: PortalRepository.instance.currentUser.orgCode,
               ),
-              label: const Text(
-                'Post Update',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-            )
+            ),
+          );
+          if (created == true) setState(() {});
+        },
+        icon: const Icon(
+          Icons.add_circle_outline,
+          color: Color(0xFFD4AF37),
+        ),
+        label: const Text(
+          'Post Update',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+      )
           : null,
       bottomNavigationBar: SafeArea(
         child: Padding(
@@ -379,11 +574,16 @@ class _CampusHomeScreenState extends State<CampusHomeScreen> {
   String _selectedCategory = 'All';
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
+  Set<String> _approvedOrgs = {};
+  bool _membershipsLoaded = false;
 
-  List<String> get _orgs => [
-        'All',
-        ...PortalRepository.instance.allowedOrgCodes,
-      ];
+  static const _orgs = [
+    'All',
+    'JPCS',
+    'ACCESS',
+    'INTESS',
+    'CICS SC',
+  ];
 
   static const _categories = [
     'All',
@@ -392,6 +592,33 @@ class _CampusHomeScreenState extends State<CampusHomeScreen> {
     'Membership Fee',
     'Educational',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadApprovedMemberships();
+  }
+
+  Future<void> _loadApprovedMemberships() async {
+    final repo = PortalRepository.instance;
+    if (!repo.isLoggedIn || widget.isOfficer) {
+      if (mounted) setState(() => _membershipsLoaded = true);
+      return;
+    }
+    try {
+      final statuses = await repo.fetchMyMembershipStatuses();
+      if (!mounted) return;
+      setState(() {
+        _approvedOrgs = statuses.entries
+            .where((e) => e.value == 'approved')
+            .map((e) => e.key)
+            .toSet();
+        _membershipsLoaded = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _membershipsLoaded = true);
+    }
+  }
 
   @override
   void dispose() {
@@ -412,6 +639,137 @@ class _CampusHomeScreenState extends State<CampusHomeScreen> {
       default:
         return Icons.auto_awesome_rounded;
     }
+  }
+
+  void _openNotificationsSheet(
+      BuildContext context,
+      List<JsonRow> notifications,
+      ) {
+    const navy = Color(0xFF0F2547);
+    const slateSub = Color(0xFF64748B);
+    const cardBorder = Color(0xFFE2E8F0);
+    final repo = PortalRepository.instance;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (sheetContext) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(sheetContext).size.height * 0.65,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: cardBorder,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Notifications & Reminders',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: navy,
+                      ),
+                    ),
+                    if (notifications.any((n) => n['is_read'] != true))
+                      TextButton(
+                        onPressed: () async {
+                          await repo.markAllNotificationsRead();
+                        },
+                        child: const Text(
+                          'Mark all read',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: navy,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (notifications.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(
+                      child: Text(
+                        'No reminders yet.',
+                        style: TextStyle(fontSize: 13, color: slateSub),
+                      ),
+                    ),
+                  )
+                else
+                  Expanded(
+                    child: ListView.separated(
+                      itemCount: notifications.length,
+                      separatorBuilder: (_, _) =>
+                      const Divider(height: 1, color: cardBorder),
+                      itemBuilder: (context, index) {
+                        final item = notifications[index];
+                        final id = item['id']?.toString() ?? '';
+                        final title =
+                            item['title']?.toString() ?? 'Reminder';
+                        final message = item['message']?.toString() ?? '';
+                        final isRead = item['is_read'] == true;
+
+                        return ListTile(
+                          contentPadding:
+                          const EdgeInsets.symmetric(vertical: 6),
+                          leading: Icon(
+                            isRead
+                                ? Icons.notifications_none_rounded
+                                : Icons.notifications_active_rounded,
+                            color: isRead ? slateSub : const Color(0xFFB45309),
+                          ),
+                          title: Text(
+                            title,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight:
+                              isRead ? FontWeight.w600 : FontWeight.w800,
+                              color: navy,
+                            ),
+                          ),
+                          subtitle: Text(
+                            message,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: slateSub,
+                            ),
+                          ),
+                          onTap: () async {
+                            if (!isRead && id.isNotEmpty) {
+                              await repo.markNotificationRead(id);
+                            }
+                          },
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   void _openFilterSheet() {
@@ -701,15 +1059,16 @@ class _CampusHomeScreenState extends State<CampusHomeScreen> {
           builder: (context, snapshot) {
             final allPosts = snapshot.data ?? const <CampusPost>[];
             final publishedPosts = allPosts
-                .where((p) =>
-                    p.isPublished &&
-                    !p.isArchived &&
-                    repo.isOrgAllowedForCurrentUser(p.orgCode))
+                .where((p) => p.isPublished && !p.isArchived)
                 .toList();
-            final pendingCount = publishedPosts.where((p) => !p.isDone).length;
+            final pendingCount = publishedPosts
+                .where((p) =>
+            !p.isDone &&
+                (isOfficer || _approvedOrgs.contains(p.orgCode)))
+                .length;
 
-            final orgPosts =
-            allPosts.where((p) => p.orgCode == user.orgCode && !p.isArchived);
+            final orgPosts = allPosts
+                .where((p) => p.orgCode == user.orgCode && !p.isArchived);
             final orgLiveCount = orgPosts.where((p) => p.isPublished).length;
             final orgDraftCount = orgPosts.where((p) => !p.isPublished).length;
 
@@ -773,58 +1132,121 @@ class _CampusHomeScreenState extends State<CampusHomeScreen> {
                             ],
                           ),
                           if (isOfficer)
-                            Container(
-                              padding: const EdgeInsets.fromLTRB(6, 4, 12, 4),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.10),
-                                borderRadius: BorderRadius.circular(22),
-                                border: Border.all(
-                                  color: gold.withValues(alpha: 0.55),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                StreamBuilder<List<JsonRow>>(
+                                  stream: repo.watchMyNotifications(),
+                                  builder: (context, notifSnap) {
+                                    final list =
+                                        notifSnap.data ?? const <JsonRow>[];
+                                    final unread = list
+                                        .where((n) => n['is_read'] != true)
+                                        .length;
+                                    return IconButton(
+                                      onPressed: () =>
+                                          _openNotificationsSheet(context, list),
+                                      tooltip: 'Notifications',
+                                      icon: Badge(
+                                        isLabelVisible: unread > 0,
+                                        label: Text('$unread'),
+                                        backgroundColor:
+                                        const Color(0xFFDC2626),
+                                        child: const Icon(
+                                          Icons.notifications_outlined,
+                                          color: gold,
+                                          size: 22,
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  OrgLogoAvatar(
-                                    orgCode: user.orgCode,
-                                    size: 22,
+                                Container(
+                                  padding:
+                                  const EdgeInsets.fromLTRB(6, 4, 12, 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.10),
+                                    borderRadius: BorderRadius.circular(22),
+                                    border: Border.all(
+                                      color: gold.withValues(alpha: 0.55),
+                                    ),
                                   ),
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    '${user.orgCode} ADMIN',
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      OrgLogoAvatar(
+                                        orgCode: user.orgCode,
+                                        size: 22,
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Text(
+                                        '${user.orgCode} ADMIN',
+                                        style: const TextStyle(
+                                          color: gold,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            )
+                          else
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                StreamBuilder<List<JsonRow>>(
+                                  stream: repo.watchMyNotifications(),
+                                  builder: (context, notifSnap) {
+                                    final list =
+                                        notifSnap.data ?? const <JsonRow>[];
+                                    final unread = list
+                                        .where((n) => n['is_read'] != true)
+                                        .length;
+                                    return IconButton(
+                                      onPressed: () =>
+                                          _openNotificationsSheet(context, list),
+                                      tooltip: 'Reminders',
+                                      icon: Badge(
+                                        isLabelVisible: unread > 0,
+                                        label: Text('$unread'),
+                                        backgroundColor:
+                                        const Color(0xFFDC2626),
+                                        child: const Icon(
+                                          Icons.notifications_outlined,
+                                          color: gold,
+                                          size: 22,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.10),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: gold.withValues(alpha: 0.4),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    pendingCount == 0
+                                        ? 'All caught up! 🎉'
+                                        : '$pendingCount tasks waiting',
                                     style: const TextStyle(
                                       color: gold,
                                       fontSize: 11,
                                       fontWeight: FontWeight.w800,
-                                      letterSpacing: 0.5,
                                     ),
                                   ),
-                                ],
-                              ),
-                            )
-                          else
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.10),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: gold.withValues(alpha: 0.4),
                                 ),
-                              ),
-                              child: Text(
-                                pendingCount == 0
-                                    ? 'All caught up! 🎉'
-                                    : '$pendingCount tasks waiting',
-                                style: const TextStyle(
-                                  color: gold,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
+                              ],
                             ),
                         ],
                       ),
@@ -849,7 +1271,7 @@ class _CampusHomeScreenState extends State<CampusHomeScreen> {
                         ),
                       ] else ...[
                         Text(
-                          'Hey $firstName! 👋',
+                          'Hey, $firstName! 👋',
                           style: const TextStyle(
                             fontSize: 26,
                             fontWeight: FontWeight.w800,
@@ -1095,6 +1517,10 @@ class _CampusHomeScreenState extends State<CampusHomeScreen> {
                   PortalResponsiveGrid(
                     spacing: 16,
                     children: filteredPosts.map((post) {
+                      final isLockedForStudent = !isOfficer &&
+                          _membershipsLoaded &&
+                          !_approvedOrgs.contains(post.orgCode);
+
                       final gradientColors = switch (post.category) {
                         'Events' => const [
                           Color(0xFF0F2547),
@@ -1116,13 +1542,14 @@ class _CampusHomeScreenState extends State<CampusHomeScreen> {
                       };
 
                       return InkWell(
-                        onTap: () {
-                          Navigator.push(
+                        onTap: () async {
+                          await Navigator.push(
                             context,
                             MaterialPageRoute(
                               builder: (_) => EventDetailsScreen(post: post),
                             ),
                           );
+                          await _loadApprovedMemberships();
                         },
                         borderRadius: BorderRadius.circular(20),
                         child: Container(
@@ -1223,14 +1650,55 @@ class _CampusHomeScreenState extends State<CampusHomeScreen> {
                                               size: 28,
                                             ),
                                             const SizedBox(width: 8),
-                                            Text(
-                                              post.orgCode,
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 12.5,
+                                            Expanded(
+                                              child: Text(
+                                                post.orgCode,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 12.5,
+                                                ),
                                               ),
                                             ),
+                                            if (isLockedForStudent)
+                                              Container(
+                                                padding:
+                                                const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                  vertical: 3.5,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black
+                                                      .withValues(alpha: 0.35),
+                                                  borderRadius:
+                                                  BorderRadius.circular(8),
+                                                  border: Border.all(
+                                                    color: Colors.white
+                                                        .withValues(alpha: 0.25),
+                                                  ),
+                                                ),
+                                                child: const Row(
+                                                  mainAxisSize:
+                                                  MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                      Icons.lock_outline_rounded,
+                                                      size: 11,
+                                                      color: Colors.white,
+                                                    ),
+                                                    SizedBox(width: 4),
+                                                    Text(
+                                                      'Members Only',
+                                                      style: TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 10,
+                                                        fontWeight:
+                                                        FontWeight.w800,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
                                           ],
                                         ),
                                       ],
