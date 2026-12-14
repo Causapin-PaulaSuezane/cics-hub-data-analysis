@@ -199,7 +199,7 @@ search and filters, and a personal checklist, instead of relying on posts in bus
 | Correlation, reach vs engagement rate | −0.44 |
 | Correlation, reach vs interactions | 0.54 |
 
-Every number above can be traced in [`datascience/data/CICS_Hub_data_explained.xlsx`](datascience/data/CICS_Hub_data_explained.xlsx).
+Every number above can be traced in [`data/CICS_Hub_data_explained.xlsx`](data/CICS_Hub_data_explained.xlsx).
 
 ---
 
@@ -229,7 +229,7 @@ models.
 
 ## 8. How to run
 
-Open [`datascience/cics_hub_engagement_analysis.ipynb`](datascience/cics_hub_engagement_analysis.ipynb) in
+Open [`cics_hub_engagement_analysis.ipynb`](cics_hub_engagement_analysis.ipynb) in
 [Google Colab](https://colab.research.google.com), then choose **Runtime > Run all**.
 
 The first cell installs `ucimlrepo` and downloads the dataset, so no API key or upload is needed.
