@@ -281,14 +281,14 @@ A saved copy of the raw data is also in `datascience/data/cics_hub_raw.csv`.
 
 ```
 cics-hub-data-analysis/
-├── README.md                              this documentation
 ├── datascience/
+│   ├── README.md                          this documentation
 │   ├── cics_hub_engagement_analysis.ipynb load, clean, analyse, chart
-│   ├── CICS_Hub_data_explained.xlsx       calculations behind the results
 │   ├── charts/                            finding1.png ... finding4.png
-│   ├── data/                              cics_hub_raw.csv, summary.csv
-│   └── ppt/                              presentation slides (PDF)
-└── lib/, android/, ...                    CICS Portal app source
+│   ├── data/                              cics_hub_raw.csv, summary.csv,
+│   │                                      CICS_Hub_data_explained.xlsx
+│   └── ppt/                               presentation slides (PDF and PPTX)
+└── lib/, android/, ...                    CICS Portal app source                
 ```
 
 ---
