@@ -137,7 +137,7 @@ Only hours with **20 or more posts** were interpreted. The dataset gives weekday
 
 ### Finding 1: Text and photo posts get the most engagement
 
-![Finding 1](datascience/charts/finding1.png)
+![Finding 1](charts/finding1.png)
 
 Status posts have the highest median engagement rate (15.5%), followed by Photo (12.2%). Link
 posts perform worst (2.3%). Video has the highest reach, but only 7 posts, so it is not conclusive.
@@ -147,7 +147,7 @@ The app shows each form link inside a full announcement with details, deadlines 
 
 ### Finding 2: Midweek, late morning to early afternoon works best
 
-![Finding 2](datascience/charts/finding2.png)
+![Finding 2](charts/finding2.png)
 
 Among hours with 20+ posts, 1 PM gets the highest median interactions (155.5), then 10 AM (139).
 Noon is weak (86). Weekday 4 performs best (180), while weekdays 1 and 7 perform worst.
@@ -157,7 +157,7 @@ early afternoon. Deadline tracking means students can still find a post later if
 
 ### Finding 3: Action posts are seen widely but acted on least
 
-![Finding 3](datascience/charts/finding3.png)
+![Finding 3](charts/finding3.png)
 
 Action posts have the highest median reach (6,030) but the lowest median engagement rate (8.9%),
 compared with Product (14.4%) and Inspiration (13.3%).
@@ -167,7 +167,7 @@ often not acted on. The personal checklist and deadline tracking target this gap
 
 ### Finding 4: Most viewers do not engage
 
-![Finding 4](datascience/charts/finding4.png)
+![Finding 4](charts/finding4.png)
 
 The median engagement rate is 12.1%: about 88% of people who see a typical post do not interact.
 37.4% of posts had under 10% engagement. Reach is negatively correlated with engagement rate
