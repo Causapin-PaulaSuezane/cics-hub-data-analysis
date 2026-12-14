@@ -1,0 +1,38 @@
+dimension,group,posts,median_reach,median_interactions,median_engagement_rate_pct
+Post type,Link,22,7422,52.5,2.3
+Post type,Photo,421,4708,124,12.2
+Post type,Status,45,11096,186,15.5
+Post type,Video,7,30624,271,3.2
+Category,Action,211,6030,92,8.9
+Category,Inspiration,155,4800,163,13.3
+Category,Product,129,5282,154,14.4
+Posting hour,1,4,3622,143.5,18
+Posting hour,2,39,5168,117,11.6
+Posting hour,3,105,5280,135,11.4
+Posting hour,4,34,6310,122,12.5
+Posting hour,5,13,5312,122,11.7
+Posting hour,6,15,5848,118,10.5
+Posting hour,7,13,6596,108,9.8
+Posting hour,8,11,3414,75,15.4
+Posting hour,9,29,3796,122,13.1
+Posting hour,10,77,6460,139,10.9
+Posting hour,11,44,4126,120,11.9
+Posting hour,12,29,5878,86,13.2
+Posting hour,13,52,6161,155.5,12.1
+Posting hour,14,13,4248,118,13.3
+Posting hour,15,6,5458,25.5,8
+Posting hour,16,1,5754,84,20.5
+Posting hour,17,3,10844,230,13
+Posting hour,18,3,3358,38,16.1
+Posting hour,19,1,238,2,60.1
+Posting hour,20,1,5994,280,16.1
+Posting hour,22,1,20560,125,4.6
+Posting hour,23,1,2822,135,15
+Weekday,1,68,4498,98.5,12
+Weekday,2,66,5104,133.5,12.2
+Weekday,3,64,7164,126,11.8
+Weekday,4,71,7968,180,10.1
+Weekday,5,66,5757,129.5,11.9
+Weekday,6,80,5498,108.5,12.7
+Weekday,7,80,4376,102,13.3
+All posts,All,495,5290,125,12.1
