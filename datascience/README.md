@@ -287,7 +287,7 @@ cics-hub-data-analysis/
 │   ├── CICS_Hub_data_explained.xlsx       calculations behind the results
 │   ├── charts/                            finding1.png ... finding4.png
 │   ├── data/                              cics_hub_raw.csv, summary.csv
-│   └── docs/                              presentation slides (PDF)
+│   └── ppt/                              presentation slides (PDF)
 └── lib/, android/, ...                    CICS Portal app source
 ```
 
